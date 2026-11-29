@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#101012"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="e6viewer">
+<link rel="manifest" href="./app.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><link rel="icon" href="./icon-192.png">
+<link rel="stylesheet" href="./app.css"><title>e6viewer</title></head><body>
+<div class="shell">
+<div class="tab-viewport"><div class="tab-pages"></div></div>
+<template id="page-header-template"><header class="top"><div class="top-inner"><button type="button" class="settings-back" data-settings-back aria-label="返回设置" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button><h1 class="page-title" tabindex="-1">浏览</h1><label class="page-source"><select data-source-picker aria-label="用另一站查看当前页" title="用另一站查看当前页"></select><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></label></div></header></template>
+<nav id="tabs" aria-label="主导航"></nav>
+</div>
+<dialog id="viewer" aria-label="帖子预览"><div id="viewer-inner"></div><div id="viewer-back-edge" aria-hidden="true"></div><div id="viewer-toast" class="viewer-toast" role="status"></div></dialog>
+<dialog id="tag-menu" aria-labelledby="tag-menu-title"></dialog>
+<dialog id="search-filter-dialog" aria-labelledby="search-filter-title"></dialog>
+<dialog id="tag-rule-dialog" aria-labelledby="tag-rule-title"></dialog>
+<dialog id="saved-search-dialog" aria-labelledby="saved-search-title"></dialog>
+<dialog id="recommendation-dialog" aria-labelledby="recommendation-title"></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="./app.js"></script>
+</body></html>

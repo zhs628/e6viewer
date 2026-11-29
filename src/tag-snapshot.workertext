@@ -1,0 +1,200 @@
+const kinds = ['tag_aliases', 'tag_implications', 'wiki_pages'];
+const labels = ['标签别名', '蕴涵关系', 'Wiki'];
+const origin = 'https://e621.net/db_export/';
+const report = state => self.postMessage(state);
+
+function bucket(s) {
+  let hash = 0;
+  for (let i=0;i<s.length;i++) hash = (hash*31 + s.charCodeAt(i))|0;
+  return hash & 255;
+}
+
+async function parse(response, kind, progress) {
+  const buckets = Array.from({length:256}, () => new Map());
+  const required = kind === 'wiki_pages' ? ['title','updated_at','body'] : ['antecedent_name','consequent_name','status'];
+  let columns, row=[], cell='', quoted=false, quotePending=false, rows=0;
+  function finishRow() {
+    row.push(cell);
+    cell='';
+    if (!columns) {
+      columns=required.map(k=>row.indexOf(k));
+      if (columns.includes(-1)) throw Error('CSV 表头不匹配');
+    } else {
+      const [a,b,c]=columns.map(i=>row[i]);
+      if (!a || b===undefined || c===undefined) throw Error('CSV 记录不完整');
+      rows++;
+      const map=buckets[bucket(a)];
+      if (kind==='wiki_pages') {
+        const seconds = b ? Math.floor(Date.parse(b.replace(' ','T').replace(/(\.\d{3})\d+/, '$1') + (/(Z|[+-]\d\d:\d\d)$/.test(b)?'':'Z'))/1000) : 0;
+        if (!Number.isFinite(seconds)) throw Error('Wiki 日期无效');
+        const line=c.split(/\r?\n/).map(s=>s.trim()).find(s=>s && !/^(?:thumb\s|h\d\.|\*|\[(?:#|\/|section|quote|sup))/i.test(s)) || '';
+        map.set(a,[seconds,line.slice(0,2048)]);
+      } else if(c==='active') {
+        if(kind==='tag_aliases') map.set(a,b);
+        else if(map.has(a)) map.get(a).push(b);
+        else map.set(a,[b]);
+      }
+    }
+    row=[];
+  }
+  const reader=response.pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
+  while (true) {
+    const {done,value}=await reader.read();
+    if(done) break;
+    let start=0;
+    for(let i=0;i<value.length;i++) {
+      const ch=value[i];
+      if(quoted) {
+        if(quotePending) {
+          if(ch==='"') { cell+='"'; start=i+1; quotePending=false; continue; }
+          quoted=false; quotePending=false;
+        } else {
+          if(ch==='"') {cell+=value.slice(start,i); start=i+1; quotePending=true;}
+          continue;
+        }
+      }
+      if(ch===',' || ch==='\n' || ch==='"' || ch==='\r') {
+        cell+=value.slice(start,i); start=i+1;
+        if(ch===',') {row.push(cell); cell='';}
+        else if(ch==='\n') finishRow();
+        else if(ch==='"') quoted=true;
+      }
+    }
+    cell+=value.slice(start);
+    progress(rows);
+  }
+  if(quoted&&!quotePending) throw Error('CSV 内容不完整');
+  if(cell || row.length) finishRow();
+  if(!rows || !buckets.some(b=>b.size)) throw Error('标签导出为空');
+  return buckets;
+}
+
+function selectExports(entries) {
+  const candidates = kinds.map(() => []);
+  for (const item of entries) {
+    if (!item || typeof item !== 'object') continue;
+    let url;
+    try { url = new URL(item.url || item.file_name, origin); } catch { continue; }
+    if (!['e621.net','static1.e621.net','static2.e621.net'].includes(url.hostname) || url.protocol !== 'https:') continue;
+    const match = [item.file_name, url.pathname].map(value =>
+      /(?:^|\/)(tag_aliases|tag_implications|wiki_pages)(?:[-_](\d{4}-\d{2}-\d{2}))?\.csv\.gz$/i.exec(value || '')
+    ).find(Boolean);
+    const index = kinds.indexOf(item.name || match?.[1]?.toLowerCase());
+    if (index < 0) continue;
+    const updated = String(item.updated_at || '');
+    const date = match?.[2] || /^\d{4}-\d{2}-\d{2}/.exec(updated)?.[0];
+    const checksum = String(item.checksum || '').toLowerCase();
+    if (!date || !/^[0-9a-f]{64}$/.test(checksum)) continue;
+    candidates[index].push({...item, url:url.href, date, updated, checksum});
+  }
+  for (const list of candidates) list.sort((a,b) => b.date.localeCompare(a.date) || b.updated.localeCompare(a.updated));
+  const missing = labels.filter((_, i) => !candidates[i].length);
+  if (missing.length) throw Error('清单中缺少可用的导出 · '+missing.join('、'));
+  return candidates.map(list => list[0]);
+}
+
+function selectLocalFiles(files) {
+  if (files.length !== kinds.length) throw Error('请选择别名、蕴涵关系和 Wiki 三份 .csv.gz 文件');
+  const records = files.map(file => ({
+    file,
+    match: /^(tag_aliases|tag_implications|wiki_pages)(?:[-_](\d{4}-\d{2}-\d{2}))?(?:\s*\(\d+\))?\.csv(?:\s*\(\d+\))?\.gz$/i.exec(file.name)
+  }));
+  const sources = kinds.map(kind => records.find(record => record.match?.[1].toLowerCase() === kind));
+  if (sources.some(record => !record)) throw Error('请选择官方导出的别名、蕴涵关系和 Wiki 文件');
+  const dates = new Set(sources.map(record => record.match[2]).filter(Boolean));
+  if (dates.size > 1) throw Error('所选文件的快照日期不一致');
+  return {sources:sources.map(record => record.file), date:sources.every(record => record.match[2]) ? [...dates][0] : 'imported'};
+}
+
+async function fetchExport(url, label, timeout) {
+  try {
+    return await fetch(url, {credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(timeout)});
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw Error(label+'超时');
+    if (error instanceof TypeError) throw Error('浏览器无法读取'+label+' · 请检查网络或使用下方下载入口');
+    throw error;
+  }
+}
+
+let pendingDownload;
+function downloadExport(source, index) {
+  return new Promise((resolve,reject) => {
+    pendingDownload = {resolve,reject};
+    report({download:{url:source.url, sha256:source.checksum, size:Number(source.file_size)||undefined,
+      name:kinds[index], table:labels[index], index}});
+  });
+}
+
+async function run({files,active,installed}) {
+  let date, sources, signature;
+  const installedDate = active === 'imported' ? '' : active;
+  if (files) {
+    ({sources, date} = selectLocalFiles(files));
+    if (date !== 'imported' && date < installedDate) throw Error('所选快照比本机版本旧');
+  } else {
+    const manifest = await fetchExport(new URL('/db_exports.json?_client=e6viewer',origin), 'e621 导出清单', 30000);
+    if(!manifest.ok) throw Error('无法读取 e621 导出清单（HTTP '+manifest.status+'）');
+    const json=await manifest.json();
+    const entries=Array.isArray(json)?json:json.db_exports;
+    if(!Array.isArray(entries)) throw Error('导出清单格式异常');
+    sources = selectExports(entries);
+    signature = sources.map(item => item.checksum).join('/');
+    const dates = sources.map(item => item.date).sort();
+    date = dates[2];
+    if (signature === installed || (installedDate && date < installedDate)) {
+      report({done:true,date:active});
+      return;
+    }
+  }
+  const bundle=[];
+  for(let i=0;i<kinds.length;i++) {
+    report({date,table:labels[i],index:i,received:0,total:files ? sources[i].size : Number(sources[i].file_size)||0});
+    const total = files ? sources[i].size : Number(sources[i].file_size)||0;
+    let received=0,last=0;
+    const show=(rows,force=false)=>{
+      if(!force && Date.now()-last<180) return;
+      last=Date.now(); report({date,table:labels[i],index:i,received:files ? received : total||received,total,rows,indexing:true});
+    };
+    const input = files ? sources[i] : new Blob([await downloadExport(sources[i],i)]);
+    const stream = input.stream().pipeThrough(new TransformStream({
+      transform(chunk,controller) {received += chunk.byteLength; controller.enqueue(chunk);}
+    }));
+    let buckets;
+    try {
+      buckets = await parse(stream,kinds[i],show);
+    } catch (error) {
+      throw Error(labels[i]+'文件读取失败 · '+error.message);
+    }
+    show(0,true);
+    bundle.push(buckets);
+  }
+  report({saving:true,date});
+  const db=await new Promise((resolve,reject)=>{
+    const req=indexedDB.open('e6-tag-snapshots',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('data');
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+  });
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction('data','readwrite'), store=tx.objectStore('data');
+    const current=store.get('active');
+    current.onsuccess=()=>{
+      if (date !== 'imported' && current.result !== 'imported' && current.result > date) {date=current.result;return;}
+      for(let i=0;i<bundle.length;i++) bundle[i].forEach((map,b)=>store.put(map,[i,b]));
+      store.put(date,'active');
+      store.put(signature || '', 'signature');
+    };
+    tx.oncomplete=resolve; tx.onabort=()=>reject(tx.error||Error('写入中断'));
+  });
+  db.close();
+  report({done:true,date});
+}
+self.onmessage = ({data}) => {
+  if (data.fileResult && pendingDownload) {
+    const {resolve,reject} = pendingDownload;
+    pendingDownload = null;
+    if (data.error) reject(Error(data.error));
+    else resolve(data.bytes);
+    return;
+  }
+  run(data).catch(error=>report({error:error.name==='QuotaExceededError'?'设备空间不足':error.message}));
+};

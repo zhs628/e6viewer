@@ -1,0 +1,41 @@
+let extractor;
+let head;
+let originRoot;
+
+function score(vector, parents) {
+  const dot = weights => weights.reduce((sum, value, i) => sum + value * vector[i], 0);
+  const values = head.classes.map((label, i) => {
+    const anchors = head.anchors.filter(([name]) => name === label);
+    return head.bias[i] + dot(head.weights[i]) + 8 * Math.max(...anchors.map(([, v]) => dot(v))) +
+      (parents.includes(label) ? 0.65 : 0);
+  });
+  const ranked = values.map((value, i) => ({value, label:head.classes[i]})).sort((a,b) => b.value-a.value);
+  return Number.isFinite(ranked[0].value) && ranked[0].value-ranked[1].value >= .55 ? [ranked[0].label] : [];
+}
+
+self.onmessage = async ({data}) => {
+  try {
+    if (!extractor) {
+      originRoot = data.root;
+      head = data.head;
+      const originalFetch = self.fetch.bind(self);
+      self.fetch = (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, originRoot);
+        if (!url.href.startsWith(originRoot)) return Promise.reject(Error('Unexpected runtime resource'));
+        return originalFetch(input, init);
+      };
+      const {env, pipeline} = await import(originRoot + 'transformers.min.js');
+      env.allowRemoteModels = false;
+      env.allowLocalModels = true;
+      env.localModelPath = originRoot;
+      env.useBrowserCache = false;
+      env.backends.onnx.wasm.numThreads = 1;
+      env.backends.onnx.wasm.wasmPaths = originRoot;
+      extractor = await pipeline('feature-extraction', 'minilm', {device:'wasm', dtype:'q8'});
+    }
+    const out = await extractor(data.text, {pooling:'mean', normalize:true, truncation:true, max_length:80});
+    self.postMessage({themes:score(out.data, data.parents)});
+  } catch (error) {
+    self.postMessage({error:String(error)});
+  }
+};

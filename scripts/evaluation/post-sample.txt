@@ -1,0 +1,49 @@
+drinking action
+standing pose
+falling action
+all_fours pose
+leg_wrap action pose
+open_mouth expression
+looking_up expression
+looking_pleasured expression
+bored expression
+surprised expression
+smile expression
+blush expression body_state
+blue_eyes appearance
+black_fur appearance
+yellow_pawpads appearance
+red_body appearance
+tail_markings appearance
+tail appearance
+large_gape appearance body_state
+feral subject appearance
+quadruped subject appearance
+female_feral subject
+male_anthro subject
+duo subject
+solo subject
+size_difference subject appearance
+bathroom setting
+tile_floor setting
+detailed_background setting
+on_bed setting
+bed setting
+furniture setting
+low-angle_view camera
+first_person_view camera
+human_pov camera
+internal camera
+music narrative ?
+heartbeat narrative body_state
+fade_out narrative
+dialogue narrative
+time_skip narrative
+talking_to_viewer narrative action
+emanata narrative
+sound_effects narrative
+purple_bridal_gauntlets clothing
+armwear clothing
+sweat body_state
+saliva body_state
+bodily_fluids body_state
